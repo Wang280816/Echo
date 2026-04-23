@@ -79,6 +79,31 @@ uv run pico "inspect the test failures and propose a fix"
 python -m pico
 ```
 
+### Windows PowerShell + `.env`
+
+在 Windows 下，推荐把模型配置写到项目根目录的 `.env` 文件里，避免每次打开终端都重新输入 API Key。
+
+示例：
+
+```env
+OPENAI_API_KEY=your-api-key
+OPENAI_API_BASE=https://dashscope.aliyuncs.com/compatible-mode/v1
+OPENAI_MODEL=qwen3.5-plus
+```
+
+然后在 PowerShell 里启动：
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pico --provider openai
+```
+
+说明：
+
+- 程序启动时会自动读取当前工作目录下的 `.env`
+- 已经存在的系统环境变量优先级更高，不会被 `.env` 覆盖
+- `.env` 已加入 `.gitignore`，不建议把真实密钥提交到仓库
+
 ## 模型后端
 
 ### Ollama
