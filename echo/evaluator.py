@@ -3,6 +3,7 @@ import json
 import locale as locale_module
 import shutil
 import subprocess
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -10,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from . import memory as memorylib
 from .models import FakeModelClient
-from .runtime import Pico, SessionStore
+from .runtime import Echo, SessionStore
 from .run_store import RunStore
 from .task_state import STOP_REASON_FINAL_ANSWER_RETURNED
 from .workspace import WorkspaceContext
@@ -110,6 +111,8 @@ def _git_value(args, fallback="", cwd=None):
             cwd=cwd or Path.cwd(),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             check=True,
             timeout=5,
         )
@@ -386,7 +389,7 @@ class BenchmarkEvaluator:
         self.benchmark_path = Path(benchmark_path)
         self.artifact_path = Path(artifact_path)
         self.workspace_root = Path(workspace_root) if workspace_root is not None else Path(
-            tempfile.mkdtemp(prefix="pico-benchmark-")
+            tempfile.mkdtemp(prefix="echo-benchmark-")
         )
         self.model_name = model_name
         self.model_version = model_version
@@ -449,13 +452,13 @@ class BenchmarkEvaluator:
             fixture_copy_root,
             repo_root_override=fixture_copy_root,
         )
-        session_store = SessionStore(fixture_copy_root / ".pico" / "sessions")
-        run_store = RunStore(fixture_copy_root / ".pico" / "runs")
+        session_store = SessionStore(fixture_copy_root / ".echo" / "sessions")
+        run_store = RunStore(fixture_copy_root / ".echo" / "runs")
         if self.model_client_factory is not None:
             model_client = self.model_client_factory(task=task, workspace=workspace)
         else:
             model_client = FakeModelClient(_scripted_outputs_for_task(task))
-        agent = Pico(
+        agent = Echo(
             model_client=model_client,
             workspace=workspace,
             session_store=session_store,
@@ -484,12 +487,17 @@ class BenchmarkEvaluator:
         expected_artifact_exists = artifact_file.exists()
         artifact_digest = _digest_file(artifact_file) if expected_artifact_exists else ""
 
+        verifier_command = str(task["verifier"])
+        if verifier_command.startswith("python3 -c "):
+            verifier_command = f'"{sys.executable}"' + verifier_command[len("python3"):]
         verifier = subprocess.run(
-            task["verifier"],
+            verifier_command,
             cwd=fixture_copy_root,
             shell=True,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
 
         within_budget = task_state.tool_steps <= int(task["step_budget"])

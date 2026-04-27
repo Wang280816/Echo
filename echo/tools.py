@@ -5,6 +5,7 @@
 """
 
 import shutil
+import os
 import subprocess
 import textwrap
 from functools import partial
@@ -187,6 +188,8 @@ def tool_search(agent, args):
             cwd=agent.root,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         return result.stdout.strip() or result.stderr.strip() or "(no matches)"
 
@@ -211,16 +214,23 @@ def tool_run_shell(agent, args):
     timeout = int(args.get("timeout", 20))
     if timeout < 1 or timeout > 120:
         raise ValueError("timeout must be in [1, 120]")
+    env = agent.shell_env()
+    run_kwargs = {}
+    if os.name == "nt":
+        run_kwargs["executable"] = env.get("ComSpec") or env.get("COMSPEC")
     result = subprocess.run(
         command,
         cwd=agent.root,
         shell=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
         # 这里传入的是过滤后的环境变量，而不是直接继承整个父 shell 环境，
         # 目的是减少敏感信息被意外带进命令执行环境的风险。
-        env=agent.shell_env(),
+        env=env,
+        **run_kwargs,
     )
     return textwrap.dedent(
         f"""\
@@ -265,9 +275,9 @@ def tool_delegate(agent, args):
     if not task:
         raise ValueError("task must not be empty")
 
-    from .runtime import Pico
+    from .runtime import Echo
 
-    child = Pico(
+    child = Echo(
         model_client=agent.model_client,
         workspace=agent.workspace,
         session_store=agent.session_store,

@@ -36,6 +36,7 @@ class TaskState:
     stop_reason: str = ""
     final_answer: str = ""
     checkpoint_id: str = ""
+    initial_resume_status: str = ""
     resume_status: str = ""
 
     @classmethod
@@ -57,6 +58,7 @@ class TaskState:
             stop_reason=str(data.get("stop_reason", "")),
             final_answer=str(data.get("final_answer", "")),
             checkpoint_id=str(data.get("checkpoint_id", "")),
+            initial_resume_status=str(data.get("initial_resume_status", data.get("resume_status", ""))),
             resume_status=str(data.get("resume_status", "")),
         )
 
@@ -106,5 +108,6 @@ class TaskState:
             "stop_reason": self.stop_reason,
             "final_answer": self.final_answer,
             "checkpoint_id": self.checkpoint_id,
+            "initial_resume_status": self.initial_resume_status,
             "resume_status": self.resume_status,
         }

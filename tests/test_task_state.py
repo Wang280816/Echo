@@ -1,4 +1,4 @@
-from pico.task_state import (
+from echo.task_state import (
     STOP_REASON_FINAL_ANSWER_RETURNED,
     STOP_REASON_RETRY_LIMIT_REACHED,
     STOP_REASON_STEP_LIMIT_REACHED,
@@ -65,11 +65,13 @@ def test_task_state_snapshot_keeps_final_answer():
 def test_task_state_snapshot_keeps_checkpoint_reference_without_body():
     state = TaskState.create(run_id="run_006", task_id="task_006", user_request="Resume the task.")
     state.checkpoint_id = "ckpt_001"
+    state.initial_resume_status = "no-checkpoint"
     state.resume_status = "full-valid"
 
     snapshot = state.to_dict()
 
     assert snapshot["checkpoint_id"] == "ckpt_001"
+    assert snapshot["initial_resume_status"] == "no-checkpoint"
     assert snapshot["resume_status"] == "full-valid"
     assert "current_goal" not in snapshot
     assert "next_step" not in snapshot

@@ -1,6 +1,6 @@
 """Agent 运行时核心逻辑。
 
-Pico 就是包在模型外面的控制循环：负责组 prompt、解析模型输出、
+Echo 就是包在模型外面的控制循环：负责组 prompt、解析模型输出、
 校验并执行工具、写 trace、更新工作记忆，以及在合适的时候停下来。
 """
 
@@ -84,7 +84,7 @@ class SessionStore:
         return files[-1].stem if files else None
 
 
-class Pico:
+class Echo:
     def __init__(
         self,
         model_client,
@@ -117,7 +117,7 @@ class Pico:
         self.feature_flags = dict(DEFAULT_FEATURE_FLAGS)
         if feature_flags:
             self.feature_flags.update({str(key): bool(value) for key, value in feature_flags.items()})
-        self.run_store = run_store or RunStore(Path(workspace.repo_root) / ".pico" / "runs")
+        self.run_store = run_store or RunStore(Path(workspace.repo_root) / ".echo" / "runs")
         self.session = session or {
             "id": datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6],
             "created_at": now(),
@@ -341,7 +341,7 @@ class Pico:
         # 它是谁、工具怎么调用、当前仓库是什么状态，都写在这里。
         text = textwrap.dedent(
             f"""\
-            You are pico, a small local coding agent working inside a local repository.
+            You are echo, a small local coding agent working inside a local repository.
 
             Rules:
             - Use tools instead of guessing about the workspace.
@@ -515,6 +515,13 @@ class Pico:
             for name in self.shell_env_allowlist
             if name in os.environ
         }
+        if os.name == "nt":
+            system_root = os.environ.get("SystemRoot") or os.environ.get("SYSTEMROOT") or r"C:\Windows"
+            comspec = os.environ.get("ComSpec") or os.environ.get("COMSPEC") or str(Path(system_root) / "System32" / "cmd.exe")
+            env.setdefault("SystemRoot", system_root)
+            env.setdefault("SYSTEMROOT", system_root)
+            env.setdefault("ComSpec", comspec)
+            env.setdefault("COMSPEC", comspec)
         env["PWD"] = str(self.root)
         if "PATH" not in env and os.environ.get("PATH"):
             env["PATH"] = os.environ["PATH"]
@@ -627,6 +634,8 @@ class Pico:
         state["current_id"] = checkpoint_id
         task_state.checkpoint_id = checkpoint_id
         self.session["runtime_identity"] = checkpoint["runtime_identity"]
+        self.resume_state = self.evaluate_resume_state()
+        task_state.resume_status = self.resume_state.get("status", task_state.resume_status)
         self.session_path = self.session_store.save(self.session)
         return checkpoint
 
@@ -770,7 +779,7 @@ class Pico:
         它是 CLI 和底层工具/模型之间的核心桥梁。CLI 收到用户输入后基本只做
         一件事：调用 `agent.ask()`。而 `ask()` 内部再去驱动 `ContextManager`
         组 prompt、`model_client.complete()` 调模型、`run_tool()` 执行动作。
-        如果新人想理解 pico 是怎么“从一句话跑成一个 agent 流程”的，
+        如果新人想理解 echo 是怎么“从一句话跑成一个 agent 流程”的，
         这里就是最关键的入口。
         """
         run_started_at = time.monotonic()
@@ -778,7 +787,8 @@ class Pico:
         self.record({"role": "user", "content": user_message, "created_at": now()})
 
         task_state = TaskState.create(run_id=self.new_run_id(), task_id=self.new_task_id(), user_request=user_message)
-        task_state.resume_status = self.resume_state.get("status", CHECKPOINT_NONE_STATUS)
+        task_state.initial_resume_status = self.resume_state.get("status", CHECKPOINT_NONE_STATUS)
+        task_state.resume_status = task_state.initial_resume_status
         self.current_task_state = task_state
         self.current_run_dir = self.run_store.start_run(task_state)
         self.emit_trace(
@@ -806,6 +816,8 @@ class Pico:
             self.run_store.write_task_state(task_state)
             prompt_started_at = time.monotonic()
             prompt, prompt_metadata = self._build_prompt_and_metadata(user_message)
+            task_state.resume_status = str(prompt_metadata.get("resume_status", task_state.resume_status))
+            self.run_store.write_task_state(task_state)
             self.emit_trace(
                 task_state,
                 "prompt_built",
@@ -1155,6 +1167,7 @@ class Pico:
             "tool_steps": task_state.tool_steps,
             "attempts": task_state.attempts,
             "checkpoint_id": task_state.checkpoint_id,
+            "initial_resume_status": task_state.initial_resume_status,
             "resume_status": task_state.resume_status,
             "task_state": task_state.to_dict(),
             "prompt_metadata": self.last_prompt_metadata,
@@ -1230,35 +1243,35 @@ class Pico:
         # 1. <tool>...</tool> 里包 JSON，适合简短调用
         # 2. XML 风格属性/子标签，适合写文件这类多行内容
         if "<tool>" in raw and ("<final>" not in raw or raw.find("<tool>") < raw.find("<final>")):
-            body = Pico.extract(raw, "tool")
+            body = Echo.extract(raw, "tool")
             try:
                 payload = json.loads(body)
             except Exception:
-                return "retry", Pico.retry_notice("model returned malformed tool JSON")
+                return "retry", Echo.retry_notice("model returned malformed tool JSON")
             if not isinstance(payload, dict):
-                return "retry", Pico.retry_notice("tool payload must be a JSON object")
+                return "retry", Echo.retry_notice("tool payload must be a JSON object")
             if not str(payload.get("name", "")).strip():
-                return "retry", Pico.retry_notice("tool payload is missing a tool name")
+                return "retry", Echo.retry_notice("tool payload is missing a tool name")
             args = payload.get("args", {})
             if args is None:
                 payload["args"] = {}
             elif not isinstance(args, dict):
-                return "retry", Pico.retry_notice()
+                return "retry", Echo.retry_notice()
             return "tool", payload
         if "<tool" in raw and ("<final>" not in raw or raw.find("<tool") < raw.find("<final>")):
-            payload = Pico.parse_xml_tool(raw)
+            payload = Echo.parse_xml_tool(raw)
             if payload is not None:
                 return "tool", payload
-            return "retry", Pico.retry_notice()
+            return "retry", Echo.retry_notice()
         if "<final>" in raw:
-            final = Pico.extract(raw, "final").strip()
+            final = Echo.extract(raw, "final").strip()
             if final:
                 return "final", final
-            return "retry", Pico.retry_notice("model returned an empty <final> answer")
+            return "retry", Echo.retry_notice("model returned an empty <final> answer")
         raw = raw.strip()
         if raw:
             return "final", raw
-        return "retry", Pico.retry_notice("model returned an empty response")
+        return "retry", Echo.retry_notice("model returned an empty response")
 
     @staticmethod
     def retry_notice(problem=None):
@@ -1277,7 +1290,7 @@ class Pico:
         match = re.search(r"<tool(?P<attrs>[^>]*)>(?P<body>.*?)</tool>", raw, re.S)
         if not match:
             return None
-        attrs = Pico.parse_attrs(match.group("attrs"))
+        attrs = Echo.parse_attrs(match.group("attrs"))
         name = str(attrs.pop("name", "")).strip()
         if not name:
             return None
@@ -1286,7 +1299,7 @@ class Pico:
         args = dict(attrs)
         for key in ("content", "old_text", "new_text", "command", "task", "pattern", "path"):
             if f"<{key}>" in body:
-                args[key] = Pico.extract_raw(body, key)
+                args[key] = Echo.extract_raw(body, key)
 
         body_text = body.strip("\n")
         if name == "write_file" and "content" not in args and body_text:
@@ -1346,4 +1359,4 @@ class Pico:
         return resolved
 
 
-MiniAgent = Pico
+MiniAgent = Echo
