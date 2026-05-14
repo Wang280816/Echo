@@ -18,9 +18,10 @@
 - Python 包和模块入口是 `echo` / `python -m echo`
 - 会话保存在 `.echo/sessions/`
 - 每次运行的工件保存在 `.echo/runs/<run_id>/`
-- 支持三类模型后端：
+- 支持四类模型后端：
   - Ollama
   - OpenAI 兼容 Responses API
+  - DeepSeek / OpenAI 兼容 Chat Completions API
   - Anthropic 兼容 Messages API
 
 ## 使用截图
@@ -120,6 +121,30 @@ uv run echo --provider ollama --model qwen3.5:4b
 export OPENAI_API_BASE="https://your-api.example/v1"
 export OPENAI_API_KEY="your-api-key"
 export OPENAI_MODEL="gpt-5.4"
+uv run echo --provider openai
+```
+
+### DeepSeek / Chat Completions 兼容接口
+
+DeepSeek 走的是 OpenAI 风格的 Chat Completions API，不是 Responses API。
+
+```bash
+export DEEPSEEK_API_BASE="https://api.deepseek.com"
+export DEEPSEEK_API_KEY="your-api-key"
+export DEEPSEEK_MODEL="deepseek-v4-pro"
+uv run echo --provider deepseek
+```
+
+如果你已经把 DeepSeek 配在 `OPENAI_API_BASE`、`OPENAI_API_KEY`、`OPENAI_MODEL` 里，
+也可以直接用：
+
+```bash
+uv run echo --provider deepseek
+```
+
+之后切回支持 `/responses` 的 OpenAI-compatible 后端时，继续使用：
+
+```bash
 uv run echo --provider openai
 ```
 

@@ -8,6 +8,7 @@ from unittest.mock import patch
 import echo as mini_pkg
 from echo import (
     AnthropicCompatibleModelClient,
+    ChatCompletionsCompatibleModelClient,
     FakeModelClient,
     MiniAgent,
     OllamaModelClient,
@@ -517,6 +518,77 @@ def test_openai_compatible_client_extracts_text_from_event_stream_deltas():
     assert result == "<final>OK</final>"
 
 
+def test_chat_completions_client_posts_expected_payload():
+    captured = {}
+
+    class FakeResponse:
+        headers = {"Content-Type": "application/json"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return json.dumps(
+                {
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": "<final>ok</final>",
+                            }
+                        }
+                    ],
+                    "usage": {
+                        "prompt_tokens": 12,
+                        "completion_tokens": 5,
+                        "total_tokens": 17,
+                    },
+                }
+            ).encode("utf-8")
+
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        captured["timeout"] = timeout
+        captured["headers"] = dict(request.headers)
+        captured["body"] = json.loads(request.data.decode("utf-8"))
+        return FakeResponse()
+
+    client = ChatCompletionsCompatibleModelClient(
+        model="deepseek-v4-pro",
+        base_url="https://api.deepseek.com",
+        api_key="sk-test",
+        temperature=0.2,
+        timeout=30,
+    )
+
+    with patch("urllib.request.urlopen", fake_urlopen):
+        result = client.complete("hello", 42, prompt_cache_key="ignored")
+
+    assert result == "<final>ok</final>"
+    assert captured["url"] == "https://api.deepseek.com/v1/chat/completions"
+    assert captured["timeout"] == 30
+    assert captured["headers"]["Authorization"] == "Bearer sk-test"
+    assert captured["headers"]["Content-type"] == "application/json"
+    assert captured["body"] == {
+        "model": "deepseek-v4-pro",
+        "messages": [
+            {
+                "role": "user",
+                "content": "hello",
+            }
+        ],
+        "max_tokens": 42,
+        "stream": False,
+        "temperature": 0.2,
+    }
+    assert client.last_completion_metadata["prompt_cache_supported"] is False
+    assert client.last_completion_metadata["input_tokens"] == 12
+    assert client.last_completion_metadata["output_tokens"] == 5
+
+
 def test_anthropic_compatible_client_posts_expected_messages_payload():
     captured = {}
 
@@ -672,6 +744,66 @@ def test_build_arg_parser_accepts_anthropic_provider(tmp_path):
     args = mini_pkg.build_arg_parser().parse_args(["--cwd", str(tmp_path), "--provider", "anthropic"])
 
     assert args.provider == "anthropic"
+
+
+def test_build_arg_parser_accepts_deepseek_provider(tmp_path):
+    args = mini_pkg.build_arg_parser().parse_args(["--cwd", str(tmp_path), "--provider", "deepseek"])
+
+    assert args.provider == "deepseek"
+
+
+def test_build_agent_uses_deepseek_provider_with_dedicated_env(tmp_path):
+    args = mini_pkg.build_arg_parser().parse_args(["--cwd", str(tmp_path), "--provider", "deepseek"])
+
+    with patch.dict(
+        os.environ,
+        {
+            "DEEPSEEK_API_BASE": "https://api.deepseek.com",
+            "DEEPSEEK_API_KEY": "sk-deepseek",
+            "DEEPSEEK_MODEL": "deepseek-v4-pro",
+            "OPENAI_API_BASE": "https://www.right.codes/codex/v1",
+            "OPENAI_API_KEY": "sk-openai",
+            "OPENAI_MODEL": "gpt-5.4",
+        },
+        clear=False,
+    ):
+        with patch(
+            "echo.cli.OllamaModelClient",
+            side_effect=AssertionError("ollama client should not be used"),
+        ), patch(
+            "echo.cli.OpenAICompatibleModelClient",
+            side_effect=AssertionError("openai responses client should not be used"),
+        ), patch("echo.cli.ChatCompletionsCompatibleModelClient") as mock_chat:
+            fake_client = mock_chat.return_value
+            agent = mini_pkg.build_agent(args)
+
+    mock_chat.assert_called_once()
+    assert mock_chat.call_args.kwargs["model"] == "deepseek-v4-pro"
+    assert mock_chat.call_args.kwargs["base_url"] == "https://api.deepseek.com"
+    assert mock_chat.call_args.kwargs["api_key"] == "sk-deepseek"
+    assert agent.model_client is fake_client
+
+
+def test_build_agent_uses_deepseek_provider_with_openai_env_fallback(tmp_path):
+    args = mini_pkg.build_arg_parser().parse_args(["--cwd", str(tmp_path), "--provider", "deepseek"])
+
+    with patch.dict(
+        os.environ,
+        {
+            "OPENAI_API_BASE": "https://api.deepseek.com",
+            "OPENAI_API_KEY": "sk-openai-fallback",
+            "OPENAI_MODEL": "deepseek-v4-pro",
+        },
+        clear=True,
+    ):
+        with patch("echo.cli.ChatCompletionsCompatibleModelClient") as mock_chat:
+            fake_client = mock_chat.return_value
+            agent = mini_pkg.build_agent(args)
+
+    assert mock_chat.call_args.kwargs["model"] == "deepseek-v4-pro"
+    assert mock_chat.call_args.kwargs["base_url"] == "https://api.deepseek.com"
+    assert mock_chat.call_args.kwargs["api_key"] == "sk-openai-fallback"
+    assert agent.model_client is fake_client
 
 
 def test_build_agent_uses_anthropic_provider_and_openai_key_fallback(tmp_path):
