@@ -78,6 +78,14 @@ uv run echo "inspect the test failures and propose a fix"
 
 ```bash
 python -m echo
+python -m echo --provider deepseek
+python -m echo --provider openai
+```
+
+指定另一个工作目录：
+
+```bash
+python -m echo --provider deepseek --cwd /path/to/repo
 ```
 
 ### Windows PowerShell + `.env`

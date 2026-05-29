@@ -325,6 +325,8 @@ def build_arg_parser():
 
 def main(argv=None):
     args = build_arg_parser().parse_args(argv)
+    project_dotenv = os.path.join(os.path.dirname(os.path.dirname(__file__)), ".env")
+    _load_dotenv(project_dotenv)
     _load_dotenv(os.path.join(os.path.abspath(args.cwd), ".env"))
     agent = build_agent(args)
 
