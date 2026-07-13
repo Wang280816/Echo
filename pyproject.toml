@@ -18,5 +18,5 @@ dev = [
   "ruff>=0.4.4",
 ]
 
-[tool.setuptools]
-packages = ["echo"]
+[tool.setuptools.packages.find]
+include = ["echo*"]

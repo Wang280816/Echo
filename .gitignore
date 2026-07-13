@@ -48,3 +48,4 @@ docs/
 echo.egg-info/
 
 .idea/
+pico-v3
